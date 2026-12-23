@@ -5,7 +5,15 @@ import './App.css'
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000').replace(/\/$/, '')
 const FALLBACK_URL = '/api/breaches.json'
-const ALL_TYPES = ['email', 'name', 'address', 'date of birth', 'phone', 'partial card', 'health care number', 'SIN']
+const DATA_TYPE_FILTERS = [
+  { value: 'passwords', label: 'Passwords' },
+  { value: 'government_id_sin', label: 'Government ID / SIN' },
+  { value: 'payment_cards', label: 'Payment cards' },
+  { value: 'health', label: 'Health information' },
+  { value: 'contact_address', label: 'Contact details' },
+  { value: 'date_of_birth', label: 'Date of birth' },
+]
+const PAGE_SIZE = 200
 const fmt = (n) => (n == null ? 'Unknown' : Number(n).toLocaleString('en-CA'))
 const radiusFor = (n) => (n == null ? 8 : Math.max(8, Math.min(42, 6 + Math.log10(Math.max(1, n)) * 8)))
 const httpsUrl = (value) => {
@@ -15,6 +23,20 @@ const httpsUrl = (value) => {
   } catch {
     return null
   }
+}
+
+function inferFilterGroups(dataClasses) {
+  const groups = new Set()
+  for (const value of dataClasses || []) {
+    const text = String(value).toLowerCase()
+    if (/password|passcode|\bpin\b/.test(text)) groups.add('passwords')
+    if (/social insurance|social security|\bsin\b|passport|driver|government.?issued|national id/.test(text)) groups.add('government_id_sin')
+    if (/credit card|payment card|card number|bank account|partial card/.test(text)) groups.add('payment_cards')
+    if (/health|medical|prescription|health care/.test(text)) groups.add('health')
+    if (/email|phone|address|contact/.test(text)) groups.add('contact_address')
+    if (/date.?s? of birth|\bdob\b/.test(text)) groups.add('date_of_birth')
+  }
+  return [...groups]
 }
 
 function normalizeBreach(raw) {
@@ -36,6 +58,7 @@ function normalizeBreach(raw) {
     countIsEstimate: Boolean(raw.count_is_estimate),
     countNote: raw.count_note || raw.affected_count_note || '',
     dataClasses: Array.isArray(raw.data_classes) ? raw.data_classes : (Array.isArray(raw.data_types) ? raw.data_types : []),
+    filterGroups: Array.isArray(raw.filter_groups) ? raw.filter_groups : inferFilterGroups(raw.data_classes || raw.data_types || []),
     statusLabel: raw.status_label || raw.status || 'Unknown status',
     raw,
     sources: [],
@@ -43,7 +66,7 @@ function normalizeBreach(raw) {
 }
 
 function dateWithinMonth(dateValue, maxMonth) {
-  if (!dateValue) return true
+  if (!maxMonth || !dateValue) return true
   // Compare YYYY-MM prefixes. This correctly includes all dates in the selected month,
   // and handles year-precision records (YYYY) without inventing a day or month.
   const value = String(dateValue).slice(0, 7)
@@ -57,18 +80,37 @@ async function fetchJson(url) {
   return response.json()
 }
 
+async function fetchAllBreaches() {
+  const breaches = []
+  let offset = 0
+  let total = null
+
+  do {
+    const page = await fetchJson(`${API_BASE}/breaches?limit=${PAGE_SIZE}&offset=${offset}`)
+    if (!Array.isArray(page.breaches) || !Number.isFinite(Number(page.total))) {
+      throw new Error('Backend returned an unexpected paginated breach response')
+    }
+    total = Number(page.total)
+    breaches.push(...page.breaches)
+    if (page.breaches.length === 0) break
+    offset += page.breaches.length
+  } while (offset < total)
+
+  return breaches
+}
+
 async function loadBreachData() {
   try {
     // A successful response from either endpoint means the backend is reachable.
     // HTTP/API errors are not treated as an outage and must not silently show stale fallback data.
-    const [listPayload, geojson] = await Promise.all([
-      fetchJson(`${API_BASE}/breaches`),
+    const [allBreaches, geojson] = await Promise.all([
+      fetchAllBreaches(),
       fetchJson(`${API_BASE}/breaches/geojson`),
     ])
-    if (!Array.isArray(listPayload.breaches) || geojson?.type !== 'FeatureCollection' || !Array.isArray(geojson.features)) {
-      throw new Error('Backend returned an unexpected breach or GeoJSON response shape')
+    if (geojson?.type !== 'FeatureCollection' || !Array.isArray(geojson.features)) {
+      throw new Error('Backend returned an unexpected GeoJSON response shape')
     }
-    return { breaches: listPayload.breaches.map(normalizeBreach), geojson, source: 'live' }
+    return { breaches: allBreaches.map(normalizeBreach), geojson, source: 'live' }
   } catch (error) {
     // Only a network-level failure (backend unreachable) permits local fallback.
     if (!(error instanceof TypeError)) throw error
@@ -146,7 +188,7 @@ export default function App() {
   }, [breaches])
 
   const filtered = useMemo(() => breaches?.filter((b) =>
-    (typeFilter === 'all' || b.dataClasses.some((value) => value.toLowerCase() === typeFilter)) && dateWithinMonth(b.date, maxDate)
+    (typeFilter === 'all' || b.filterGroups.includes(typeFilter)) && dateWithinMonth(b.date, maxDate)
   ) ?? [], [breaches, typeFilter, maxDate])
   const filteredIds = useMemo(() => new Set(filtered.map((b) => b.id)), [filtered])
   const plotted = useMemo(() => (geojson?.features || []).filter((feature) => {
@@ -203,9 +245,9 @@ export default function App() {
       <div className="controls">
         <label>Data type: <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}>
           <option value="all">All types</option>
-          {ALL_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}
+          {DATA_TYPE_FILTERS.map((type) => <option key={type.value} value={type.value}>{type.label}</option>)}
         </select></label>
-        <label>Up to: <input type="month" min="2017-01" max="2026-12" value={maxDate} onChange={(e) => setMaxDate(e.target.value)} /> <span>{maxDate}</span></label>
+        <label>Up to: <input type="month" min="2017-01" max="2026-12" value={maxDate} onChange={(e) => setMaxDate(e.target.value)} /> <span>{maxDate || 'All dates'}</span></label>
         <span className="count">{breaches ? `${filtered.length} of ${breaches.length} breaches shown` : 'Loading…'}</span>
       </div>
       {sourceMode === 'fallback' && <div className="empty" role="status">Backend is unreachable. Showing the bundled prototype dataset; live details and source records are unavailable.</div>}
