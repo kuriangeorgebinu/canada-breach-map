@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as maplibregl from 'maplibre-gl'
+import maplibreWorker from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import './App.css'
 
+// Bundle MapLibre's worker through Vite instead of relying on a runtime CDN/blob URL.
+maplibregl.setWorkerUrl(maplibreWorker)
+
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000').replace(/\/$/, '')
-const FALLBACK_URL = '/api/breaches.json'
 const PAGE_SIZE = 200
 const FILTERS = [
   { value: 'contact_address', label: 'Email addresses', groups: ['contact_address'] },
@@ -14,7 +17,7 @@ const FILTERS = [
   { value: 'health', label: 'Health', groups: ['health'] },
 ]
 const fmt = (n) => (n == null ? 'Unknown' : Number(n).toLocaleString('en-CA'))
-const radiusFor = (n) => (n == null ? 8 : Math.max(8, Math.min(42, 6 + Math.log10(Math.max(1, n)) * 8)))
+const radiusFor = (n) => (n == null ? 3 : Math.max(3, Math.min(8, 2 + Math.log10(Math.max(1, n)) * 1.4)))
 const httpsUrl = (value) => {
   try { const url = new URL(value); return url.protocol === 'https:' ? url.href : null } catch { return null }
 }
@@ -55,11 +58,26 @@ function dateWithinMonth(value, maxMonth) {
   return date.slice(0, 7) <= maxMonth
 }
 async function fetchJson(url) {
-  const response = await fetch(url)
-  if (!response.ok) throw new Error(`Request ${url} returned ${response.status}`)
-  return response.json()
+  let lastError
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(45000) })
+      if (!response.ok) {
+        const error = new Error(`Request failed (${response.status})`)
+        error.status = response.status
+        if (response.status >= 400 && response.status < 500) throw error
+        throw error
+      }
+      return await response.json()
+    } catch (error) {
+      lastError = error
+      if (error.status >= 400 && error.status < 500) break
+      if (attempt < 2) await new Promise((resolve) => window.setTimeout(resolve, 800 * (attempt + 1)))
+    }
+  }
+  throw lastError
 }
-async function fetchAllBreaches() {
+async function fetchAllBreaches(onProgress) {
   const breaches = []
   let offset = 0
   let total = null
@@ -68,27 +86,19 @@ async function fetchAllBreaches() {
     if (!Array.isArray(page.breaches) || !Number.isFinite(Number(page.total))) throw new Error('Unexpected paginated breach response')
     total = Number(page.total)
     breaches.push(...page.breaches)
+    onProgress?.(`Loaded ${fmt(breaches.length)} of ${fmt(total)} records`)
     if (!page.breaches.length) break
     offset += page.breaches.length
   } while (offset < total)
   return breaches
 }
-async function loadBreachData() {
-  try {
-    const [records, geojson] = await Promise.all([fetchAllBreaches(), fetchJson(`${API_BASE}/breaches/geojson`)])
-    if (geojson?.type !== 'FeatureCollection' || !Array.isArray(geojson.features)) throw new Error('Unexpected GeoJSON response')
-    return { breaches: records.map(normalizeBreach), geojson, source: 'live' }
-  } catch (error) {
-    if (!(error instanceof TypeError)) throw error
-    const fallback = await fetchJson(FALLBACK_URL)
-    if (!Array.isArray(fallback)) throw new Error('Local fallback is not a breach list')
-    const breaches = fallback.map(normalizeBreach)
-    const features = breaches.filter((b) => b.lon != null && b.lat != null).map((b) => ({
-      type: 'Feature', geometry: { type: 'Point', coordinates: [Number(b.lon), Number(b.lat)] },
-      properties: { id: b.id, slug: b.key, org_name: b.company },
-    }))
-    return { breaches, geojson: { type: 'FeatureCollection', features }, source: 'fallback' }
-  }
+async function loadBreachData(onProgress) {
+  onProgress?.('Connecting to the breach API…')
+  const recordsPromise = fetchAllBreaches(onProgress)
+  const geojsonPromise = fetchJson(`${API_BASE}/breaches/geojson`)
+  const [records, geojson] = await Promise.all([recordsPromise, geojsonPromise])
+  if (geojson?.type !== 'FeatureCollection' || !Array.isArray(geojson.features)) throw new Error('Unexpected GeoJSON response')
+  return { breaches: records.map(normalizeBreach), geojson, source: 'live' }
 }
 function DetailPanel({ breach, loading, onClose }) {
   const sources = (breach?.sources || []).map((s) => ({ ...s, safeUrl: httpsUrl(s.url) })).filter((s) => s.safeUrl)
@@ -115,9 +125,12 @@ export default function App() {
   const mapEl = useRef(null)
   const mapRef = useRef(null)
   const markersRef = useRef([])
+  const loadStartedRef = useRef(false)
   const [breaches, setBreaches] = useState(null)
   const [geojson, setGeojson] = useState(null)
   const [sourceMode, setSourceMode] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [loadProgress, setLoadProgress] = useState('Connecting to the breach API…')
   const [error, setError] = useState(null)
   const [selected, setSelected] = useState(null)
   const [detailLoading, setDetailLoading] = useState(false)
@@ -135,14 +148,31 @@ export default function App() {
     } finally { setDetailLoading(false) }
   }, [sourceMode])
 
-  useEffect(() => {
-    let cancelled = false
-    loadBreachData().then((data) => {
-      if (cancelled) return
-      setBreaches(data.breaches); setGeojson(data.geojson); setSourceMode(data.source)
-    }).catch((e) => { if (!cancelled) setError(e.message) })
-    return () => { cancelled = true }
+  const loadData = useCallback(async () => {
+    setLoading(true)
+    setError(null)
+    setBreaches(null)
+    setGeojson(null)
+    setSourceMode(null)
+    setLoadProgress('Connecting to the breach API…')
+    try {
+      const data = await loadBreachData(setLoadProgress)
+      setBreaches(data.breaches)
+      setGeojson(data.geojson)
+      setSourceMode(data.source)
+      setLoadProgress(`Loaded ${fmt(data.breaches.length)} records`)
+    } catch (e) {
+      setError(e.name === 'TimeoutError' ? 'The breach API took longer than 45 seconds to respond. Please retry.' : e.message || 'The breach API could not be reached.')
+    } finally {
+      setLoading(false)
+    }
   }, [])
+
+  useEffect(() => {
+    if (loadStartedRef.current) return
+    loadStartedRef.current = true
+    loadData()
+  }, [loadData])
 
   // Mount MapLibre as soon as the fixed-size canvas exists, independently of API timing.
   useEffect(() => {
@@ -222,9 +252,9 @@ export default function App() {
       </section>
 
       <section className="metrics" aria-label="Incident metrics">
-        <article className="metric-card"><div className="metric-label">REPORTED INCIDENTS</div><div className="metric-value">{breaches ? fmt(filtered.length) : '—'}</div><div className="metric-note">{breaches ? 'Matching current filters' : 'Awaiting backend records'}</div></article>
-        <article className="metric-card"><div className="metric-label">MAPPED INCIDENTS</div><div className="metric-value">{breaches ? fmt(mappedCount) : '—'}</div><div className="metric-note">Verified or approximate coordinates</div></article>
-        <article className="metric-card"><div className="metric-label">LOCATION UNKNOWN</div><div className="metric-value">{breaches ? fmt(unplotted.length) : '—'}</div><div className="metric-note">Shown in the list, never plotted</div></article>
+        <article className="metric-card"><div className="metric-label">REPORTED INCIDENTS</div><div className="metric-value">{breaches ? fmt(filtered.length) : loading ? '…' : '—'}</div><div className="metric-note">{breaches ? 'Matching current filters' : loading ? 'Loading complete dataset' : 'Dataset unavailable'}</div></article>
+        <article className="metric-card"><div className="metric-label">MAPPED INCIDENTS</div><div className="metric-value">{breaches ? fmt(mappedCount) : loading ? '…' : '—'}</div><div className="metric-note">Verified or approximate coordinates</div></article>
+        <article className="metric-card"><div className="metric-label">LOCATION UNKNOWN</div><div className="metric-value">{breaches ? fmt(unplotted.length) : loading ? '…' : '—'}</div><div className="metric-note">Shown in the list, never plotted</div></article>
       </section>
 
       <section className="filter-toolbar" aria-label="Breach filters">
@@ -238,15 +268,15 @@ export default function App() {
         </div>
       </section>
 
-      {sourceMode === 'fallback' && <div className="status-banner">Backend is unreachable. Showing the bundled prototype dataset; live detail records are unavailable.</div>}
-      {error && <div className="status-banner is-error" role="alert">Could not load breach data: {error}. <button onClick={() => window.location.reload()}>Retry</button></div>}
+      {loading && <div className="status-banner is-loading" role="status" aria-live="polite"><span className="loading-spinner" aria-hidden="true"/>{loadProgress}. Large datasets can take a little while; this page will keep waiting for the complete result.</div>}
+      {error && <div className="status-banner is-error" role="alert">Could not load the complete breach dataset: {error}. No partial or bundled records are being substituted. <button onClick={loadData}>Retry loading</button></div>}
 
       <section className="content-grid">
         <article className="panel map-panel">
           <div className="panel-heading"><div><h2>Incident map</h2><p>OpenStreetMap basemap · real backend records only</p></div></div>
           <div className="map-stage">
             <div ref={mapEl} className="map-canvas" aria-label="Map of Canadian breach locations"/>
-            {breaches && plotted.length === 0 && <div className="map-empty"><strong>No breach locations to display</strong><span>Incident markers will appear when the API returns records with usable coordinates.<br/>Unknown locations are never plotted.</span></div>}
+            {breaches && !loading && plotted.length === 0 && <div className="map-empty"><strong>No breach locations to display</strong><span>Incident markers will appear when the API returns records with usable coordinates.<br/>Unknown locations are never plotted.</span></div>}
             <div className="map-legend"><span><i className="legend-dot verified"/>Verified location</span><span><i className="legend-dot approximate"/>Approximate location</span></div>
           </div>
         </article>
@@ -263,7 +293,7 @@ export default function App() {
 
       <footer className="timeline">
         <div className="timeline-label">TIMELINE</div>
-        <div className="timeline-status">{breaches ? `${fmt(filtered.length)} records through ${maxDate || 'all available dates'} · ${sourceMode === 'live' ? 'Live API data' : 'Local fallback data'}` : 'Timeline controls activate when dated breach records are available.'}</div>
+        <div className="timeline-status">{breaches ? `${fmt(filtered.length)} records through ${maxDate || 'all available dates'} · Live API data` : loading ? loadProgress : 'Timeline unavailable until the API request succeeds.'}</div>
       </footer>
       <p className="data-footnote">Source links are retrieved from individual breach detail records and restricted to HTTPS. Estimate labels and date precision are preserved from the API.</p>
     </main>
