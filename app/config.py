@@ -17,12 +17,15 @@ ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "")                   # required for
 USER_AGENT = "CanadaBreachMap/0.2 (public awareness map, non-commercial" + (
     f"; {os.environ['CBM_CONTACT']}" if os.environ.get("CBM_CONTACT") else "") + ")"
 HTTP_TIMEOUT = float(os.environ.get("HTTP_TIMEOUT", "30"))
-CORS_ORIGINS = [o.strip() for o in os.environ.get("CORS_ORIGINS", "").split(",") if o.strip()]  # our site only
+# Local frontend dev servers (Vite default port 5173). Override with CORS_ORIGINS in .env.
+CORS_ORIGINS = [o.strip() for o in (os.environ.get("CORS_ORIGINS")
+                                    or "http://localhost:5173,http://127.0.0.1:5173").split(",") if o.strip()]
 
 # HIBP has no country field. Only breaches on this hand-picked list are ingested (Nova, Dec 22). A .ca domain or
 # "Canada" in the title only puts a breach in the review queue (hibp_candidates) as a hint.
 KNOWN_CANADIAN_HIBP = {s.strip() for s in os.environ.get(
-    "KNOWN_CANADIAN_HIBP", "CanadianTire,Bell2017,CanadaGoose,CanadaLife").split(",") if s.strip()}
+    "KNOWN_CANADIAN_HIBP",
+    "CanadianTire,Bell2017,CanadaGoose,CanadaLife,Bell,FairVoteCanada,GolfCanada,SchoolDistrict42,ShopperPlus").split(",") if s.strip()}
 
 # Ransomware.live "API PRO" key (free). When set, the PRO API is used with header X-API-KEY. Put it only in the
 # local .env on Kurian's PC - never in code, Drive or GitHub.

@@ -84,7 +84,7 @@ def test_claim_rows_are_labelled_unverified(client):
 
 def test_hibp_hand_picked_only():
     assert sources.canadian_hint({"Name": "X", "Domain": "example.ca", "Title": "X"}) == "domain ends in .ca"
-    assert "Bell2014" not in config.KNOWN_CANADIAN_HIBP
+    assert "Bell2014" not in config.KNOWN_CANADIAN_HIBP     # HIBP's 2014 Bell breach is named "Bell"
 
 
 WLMD_LAYOUT = """<html><body><nav><a href="/ca/">Home</a><h2>Menu</h2></nav><main>
@@ -230,6 +230,28 @@ def test_live_ransomlook_crosscheck_only(client):
         srcs = conn.execute("SELECT url FROM sources WHERE breach_id = %s", (row["id"],)).fetchall()
         assert all(".onion" not in s["url"] and "magnet:" not in s["url"] for s in srcs)
         conn.rollback()
+
+
+def test_review_fixes_v027(client):
+    # Alberta figure is labelled as the province's estimate
+    assert by_slug(client, "government-of-alberta-2026")["count_label"] == "350,000 people (estimate)"
+    # odd or too-large ids and bad slugs give 404, not 500
+    for bad in ("99999999999999999999", "\u0661\u0662", "../etc", "A B"):
+        assert client.get(f"/breaches/{bad}").status_code == 404, bad
+    # only https links are ever stored
+    assert db.safe_link("https://www.cbc.ca/news/x") and not db.safe_link("http://www.cbc.ca/news/x")
+    assert not db.safe_link("https://abc.onion/x") and not db.safe_link("magnet:?xt=urn:btih:abc")
+    assert not db.safe_link("https://example.com/file.torrent")
+    # name matching: same first word required for a prefix match; empty names never key a claim
+    with db.connect() as conn:
+        assert db.find_match(conn, "Bell (2017)", "2017-05-15") is not None
+        assert db.find_match(conn, "Bellwether", "2017-05-15") is None
+    assert sources._claim_row("(\u4e2d\u6587)", "group", "ransomfeed", None, "2026-12-22", None,
+                              "https://ransomfeed.it", "RansomFeed") is None
+    # pins only for confirmed breaches
+    feats = client.get("/breaches/geojson").json()["features"]
+    assert feats and all(f["properties"]["status"] == "confirmed" for f in feats)
+    assert {"Bell", "FairVoteCanada", "GolfCanada", "SchoolDistrict42", "ShopperPlus"} <= config.KNOWN_CANADIAN_HIBP
 
 
 def test_zz_full_poll_last(client):

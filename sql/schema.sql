@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS breaches (
     date_precision     TEXT NOT NULL DEFAULT 'day' CHECK (date_precision IN ('day', 'month')),  -- 'month': only month known (stored as the 1st)
     affected_count     BIGINT,                  -- NULL when no source gives a count (never estimated)
     count_unit         TEXT CHECK (count_unit IN ('people', 'email_addresses', 'records')),
+    count_is_estimate  BOOLEAN NOT NULL DEFAULT false,      -- the source itself calls the figure an estimate
     count_note         TEXT,                    -- other figures and who reported them
     data_classes       TEXT[],
     filter_groups      TEXT[],                  -- passwords | government_id_sin | payment_cards | health | contact_address | date_of_birth
@@ -51,6 +52,10 @@ CREATE TABLE IF NOT EXISTS breaches (
     created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at         TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Columns added after the first local runs (safe to re-run on an existing database).
+ALTER TABLE breaches ADD COLUMN IF NOT EXISTS date_precision TEXT NOT NULL DEFAULT 'day';
+ALTER TABLE breaches ADD COLUMN IF NOT EXISTS count_is_estimate BOOLEAN NOT NULL DEFAULT false;
+
 CREATE INDEX IF NOT EXISTS breaches_location_gix ON breaches USING GIST (location);
 CREATE INDEX IF NOT EXISTS breaches_date_idx ON breaches (breach_date DESC);
 CREATE INDEX IF NOT EXISTS breaches_org_norm_idx ON breaches (org_norm);

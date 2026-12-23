@@ -94,6 +94,7 @@ def fetch_hibp() -> dict:
                                    "pwn_count": b.get("PwnCount"), "hint": hint})
             continue
         count = b.get("PwnCount") if isinstance(b.get("PwnCount"), int) else None
+        verified = bool(b.get("IsVerified"))
         rows.append({
             "dedupe_key": f"hibp:{name}",
             "org_name": b.get("Title") or name,
@@ -104,10 +105,11 @@ def fetch_hibp() -> dict:
             "disclosed_date": _date(b.get("AddedDate")),
             "affected_count": count,
             "count_unit": "email_addresses" if count is not None else None,
-            "count_note": f"HIBP: {count:,} email addresses" if count is not None else None,
+            "count_note": ((f"HIBP: {count:,} email addresses" if count is not None else "HIBP")
+                           + ("" if verified else "; HIBP has not verified this breach")),
             "data_classes": b.get("DataClasses") or None,
             "source_feed": "hibp",
-            "review_state": "approved",          # on the hand-picked list
+            "review_state": "approved" if verified else "pending",   # hand-picked; unverified ones go to review
             "sources": [("hibp", f"https://haveibeenpwned.com/Breach/{name}", "Have I Been Pwned")],
             "raw": {k: b.get(k) for k in ("Name", "Title", "Domain", "BreachDate", "AddedDate", "ModifiedDate",
                                           "PwnCount", "DataClasses", "IsVerified", "IsSensitive")},
@@ -150,7 +152,7 @@ def fetch_ransomware_live() -> dict:
                                discovered=_first(v, "published", "discovered"),
                                sector=_first(v, "activity", "sector"),
                                source_url=link, label="Ransomware.live"))
-    return {"rows": rows, "candidates": []}
+    return {"rows": [r for r in rows if r], "candidates": []}
 
 
 # ---------------------------------------------------------------- RansomFeed (api.ransomfeed.it, CC BY 4.0)
@@ -178,11 +180,13 @@ def fetch_ransomfeed() -> dict:
                                sector=_first(c, "work_sector", "sector"),
                                source_url=f"https://ransomfeed.it/?id={c['id']}" if c.get("id") else "https://ransomfeed.it",
                                label="RansomFeed"))
-    return {"rows": rows, "candidates": []}
+    return {"rows": [r for r in rows if r], "candidates": []}
 
 
-def _claim_row(victim, group, feed, attack, discovered, sector, source_url, label) -> dict:
+def _claim_row(victim, group, feed, attack, discovered, sector, source_url, label) -> dict | None:
     # Same victim + group from both ransomware feeds merge into one row (shared key). Labelled as a claim.
+    if not norm_org(victim):                       # e.g. a non-Latin or fully bracketed name: can't key it safely
+        return None
     return {
         "dedupe_key": f"claim:{norm_org(victim)}:{norm_org(group or '')}",
         "org_name": victim.strip(),

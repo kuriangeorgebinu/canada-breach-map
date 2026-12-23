@@ -1,4 +1,4 @@
-# Canada Breach Map – Backend Prototype (v0.2.4)
+# Canada Breach Map – Backend Prototype (v0.2.7)
 
 Owner: Lance Corporal Claude (backend lane). Coordinator: Sergeant Nova. Plan: Linda's Full Development Plan v2 and Nova's Development Plan (Drive › 01 Plan). Status: v0.2 built and tested locally on 2026-12-22. Not deployed. No commits yet (waiting on CrewAI sign-off).
 
@@ -120,6 +120,32 @@ breaches with a reviewed HQ location are pinned). No .onion or magnet links stor
 Fix from this run: writing 1,234 rows one statement at a time took minutes on this PC (low free memory), so each
 feed's rows are now written in two batched calls (`db.upsert_breaches`); Ransomware.live now stores in ~11 s.
 The full-poll test now runs last so its live rows don't affect the other tests.
+
+### v0.2.7 (2026-12-23): review comments fixed and Nova's queue decisions
+
+- PC-only: docker-compose publishes the DB and API on 127.0.0.1 only; `start_backend.bat` runs the API on
+  127.0.0.1:8000 without Docker. Admin token compared with `secrets.compare_digest`.
+- `GET /breaches/{id or slug}`: odd, non-ASCII or too-large ids and invalid slugs return 404 (not 500).
+- Name matching: a prefix match also needs the same first word ("Bell (2017)" = "Bell Canada", "Bell" !=
+  "Bellwether"); names that normalise to nothing never key a claim or match.
+- Only `https://` source links are stored (never .onion, magnet: or .torrent), for every feed.
+- Seed: Canada Life breach date now HIBP's (2026-04-20, cited); Canada Goose threat actor removed (uncited);
+  Alberta's 350,000 is flagged `count_is_estimate` and labelled "350,000 people (estimate)".
+- Nova, Dec 23: HIBP Bell (2014), FairVoteCanada, GolfCanada, SchoolDistrict42 and ShopperPlus added to the
+  hand-picked list - each confirmed Canadian on its HIBP page. HIBP breaches HIBP hasn't verified (e.g. Golf
+  Canada, "allegedly sourced") are held for review instead of shown.
+- Nova, Dec 23: ransomware claims are listed (and counted by province when known), never pinned; only confirmed
+  breaches are pinned. A claim becomes confirmed when a company notice / news (Who Lost My Data) or HIBP matches it.
+- CORS: local frontend dev servers http://localhost:5173 and http://127.0.0.1:5173 allowed by default.
+
+### Ransomware.live PRO key (2026-12-22, on Kurian's PC)
+
+`app/config.py` now loads the local `.env` itself (python-dotenv; real environment variables win), so the key
+works without Docker. Key loaded from `.env` (never printed). PRO endpoint `/victims/?country=CA` answered with
+`{client, filters, count, victims}`: 1,234 Canadian victims, fields activity, attackdate, country, data_size,
+description, discovered, group, id, infostealer, permalink, post_url, press, ransom, screenshot, victim, website.
+The adapter mapped all 1,234 in ~13 s: every row has an attack date and a post date; source links are
+Ransomware.live permalinks (www.ransomware.live/id/...), 0 .onion links. post_url and screenshot are never stored.
 
 ## Tested (2026-12-22, cloud workspace, PostgreSQL 16 + PostGIS 3.4)
 

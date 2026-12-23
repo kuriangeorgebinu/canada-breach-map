@@ -21,6 +21,8 @@ PATCH /review/corrections/{id}     resolve or reject (clears the contact email)
 from __future__ import annotations
 
 import logging
+import re
+import secrets
 import threading
 from contextlib import asynccontextmanager
 from datetime import date
@@ -61,7 +63,7 @@ if config.CORS_ORIGINS:
 
 
 def admin(x_admin_token: str = Header("")):
-    if not config.ADMIN_TOKEN or x_admin_token != config.ADMIN_TOKEN:
+    if not config.ADMIN_TOKEN or not secrets.compare_digest(x_admin_token.encode(), config.ADMIN_TOKEN.encode()):
         raise HTTPException(403, "admin token required")
 
 
@@ -128,7 +130,8 @@ def breaches(f: Filters = Depends(), limit: int = Query(200, ge=1, le=2000), off
 @app.get("/breaches/geojson")
 def breaches_geojson(f: Filters = Depends()):
     where, params = _filters(*f.args)
-    where += " AND b.location IS NOT NULL"
+    # Pins only for confirmed breaches; unconfirmed ransomware claims stay in the list and province view.
+    where += " AND b.location IS NOT NULL AND b.status = 'confirmed'"
     with db.connect() as conn:
         rows = conn.execute(db.SELECT_BREACH + where + ORDER, params).fetchall()
     feats = [{"type": "Feature", "geometry": {"type": "Point", "coordinates": [r.pop("lon"), r.pop("lat")]},
@@ -141,12 +144,19 @@ def _sources(conn, breach_id):
                            WHERE breach_id = %s ORDER BY id""", (breach_id,)).fetchall()
 
 
+SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,79}$")
+
+
 @app.get("/breaches/{key}")
 def breach(key: str):
-    col = "b.id = %s" if key.isdigit() else "b.slug = %s"
+    if key.isascii() and key.isdigit() and len(key) <= 18:          # fits a BIGINT
+        sql, arg = db.SELECT_BREACH + " WHERE b.id = %s AND b.review_state = 'approved'", int(key)
+    elif SLUG_RE.match(key):
+        sql, arg = db.SELECT_BREACH + " WHERE b.slug = %s AND b.review_state = 'approved'", key
+    else:
+        raise HTTPException(404, "breach not found")
     with db.connect() as conn:
-        row = conn.execute(db.SELECT_BREACH + f" WHERE {col} AND b.review_state = 'approved'",
-                           (int(key) if key.isdigit() else key,)).fetchone()
+        row = conn.execute(sql, (arg,)).fetchone()
         if not row:
             raise HTTPException(404, "breach not found")
         row["sources"] = _sources(conn, row["id"])

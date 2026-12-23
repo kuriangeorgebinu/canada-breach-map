@@ -43,6 +43,14 @@ def norm_org(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", s.lower())
 
 
+def first_word(name: str) -> str:
+    """Normalised first word of a name: 'Bell (2017)' -> 'bell', 'Bellwether Inc' -> 'bellwether'."""
+    s = _SUFFIXES.sub(" ", name or "")
+    s = re.sub(r"\(.*?\)", " ", s)
+    words = re.findall(r"[a-z0-9]+", s.lower())
+    return words[0] if words else ""
+
+
 def slugify(name: str, suffix: str = "") -> str:
     s = re.sub(r"[^a-z0-9]+", "-", (name or "").lower()).strip("-")[:60]
     return f"{s}-{suffix}" if suffix else s

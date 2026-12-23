@@ -9,7 +9,7 @@ import psycopg
 from psycopg.rows import dict_row
 
 from . import config
-from .classify import filter_groups, norm_org
+from .classify import filter_groups, first_word, norm_org
 
 SCHEMA = Path(__file__).resolve().parent.parent / "sql" / "schema.sql"
 
@@ -60,14 +60,14 @@ UPSERT = """
 INSERT INTO breaches (dedupe_key, slug, org_name, org_norm, title, kind, status, breach_date, disclosed_date,
                       affected_count, count_unit, count_note, data_classes, filter_groups, sector, threat_actor,
                       hq_city, province, location, location_precision, source_feed, review_state, raw,
-                      date_precision)
+                      date_precision, count_is_estimate)
 VALUES (%(dedupe_key)s, %(slug)s, %(org_name)s, %(org_norm)s, %(title)s, %(kind)s, %(status)s, %(breach_date)s,
         %(disclosed_date)s, %(affected_count)s, %(count_unit)s, %(count_note)s, %(data_classes)s, %(filter_groups)s,
         %(sector)s, %(threat_actor)s, %(hq_city)s, %(province)s,
         CASE WHEN %(lon)s::float8 IS NULL THEN NULL
              ELSE ST_SetSRID(ST_MakePoint(%(lon)s::float8, %(lat)s::float8), 4326)::geography END,
         %(location_precision)s, %(source_feed)s, %(review_state)s, %(raw)s,
-        %(date_precision)s)
+        %(date_precision)s, %(count_is_estimate)s)
 ON CONFLICT (dedupe_key) DO UPDATE SET
     updated_at     = now(),
     -- a feed refreshes its own facts but never wipes curated values, locations or review decisions
@@ -106,6 +106,7 @@ def _params(r: dict) -> dict:
     p["review_state"] = r.get("review_state") or "pending"
     p["raw"] = json.dumps(r["raw"]) if r.get("raw") is not None else None
     p["date_precision"] = r.get("date_precision") or "day"
+    p["count_is_estimate"] = bool(r.get("count_is_estimate"))
     return p
 
 
@@ -133,6 +134,8 @@ def upsert_breaches(conn, rows: list[dict]) -> int:
         src = []
         for bid, r in zip(ids, rows):
             for provider, url, label in r.get("sources") or []:
+                if not safe_link(url):
+                    continue
                 meta = FEED_META.get(provider, {})
                 src.append((bid, provider, url, label, meta.get("licence"), meta.get("attribution")))
         if src:
@@ -143,9 +146,18 @@ def upsert_breaches(conn, rows: list[dict]) -> int:
     return new
 
 
+def safe_link(url) -> bool:
+    """Only plain https links are stored: never .onion leak sites, magnet links or torrent files."""
+    u = str(url or "").strip().lower()
+    return (u.startswith("https://") and ".onion" not in u and not u.startswith("magnet:")
+            and not u.split("?")[0].endswith(".torrent"))
+
+
 def add_sources(conn, breach_id: int, feed: str, sources) -> None:
     """sources: (provider, url, label). A provider that is a feed name gets that feed's licence and credit line."""
     for provider, url, label in sources:
+        if not safe_link(url):
+            continue
         meta = FEED_META.get(provider, {})
         conn.execute(
             """INSERT INTO sources (breach_id, provider, url, label, licence, attribution_text)
@@ -156,28 +168,36 @@ def add_sources(conn, breach_id: int, feed: str, sources) -> None:
 
 def find_match(conn, org_name: str, when: str | None) -> int | None:
     """An existing breach for the same organisation within DEDUPE_WINDOW_DAYS, or None. Names match when the
-    normalised names are equal or one starts with the other ('bell' / 'bellcanada', 'canadiantire' /
-    'canadiantiresportchek...'), with at least 4 characters. A date is needed on both sides; anything less
-    certain becomes its own row for review."""
-    if not when:
+    normalised names are equal, or when one starts with the other AND both names have the same first word
+    ('Bell (2017)' / 'Bell Canada' match; 'Bell' / 'Bellwether' don't). A date is needed on both sides and an
+    empty normalised name never matches; anything less certain becomes its own row for review."""
+    n = norm_org(org_name)
+    if not when or len(n) < 4:
         return None
-    row = conn.execute(
-        """SELECT id FROM breaches
-           WHERE (org_norm = %(n)s OR (least(length(org_norm), length(%(n)s)) >= 4
-                                       AND (org_norm LIKE %(n)s || '%%' OR %(n)s LIKE org_norm || '%%')))
-             AND review_state <> 'rejected'
+    rows = conn.execute(
+        """SELECT id, org_name, org_norm FROM breaches
+           WHERE (org_norm = %(n)s OR org_norm LIKE %(n)s || '%%' OR %(n)s LIKE org_norm || '%%')
+             AND length(org_norm) >= 4 AND review_state <> 'rejected'
              AND (abs(COALESCE(disclosed_date, breach_date) - %(d)s::date) <= %(w)s
                   OR abs(COALESCE(breach_date, disclosed_date) - %(d)s::date) <= %(w)s)
-           ORDER BY (org_norm = %(n)s) DESC, id LIMIT 1""",
-        {"n": norm_org(org_name), "d": when, "w": config.DEDUPE_WINDOW_DAYS}).fetchone()
-    return row["id"] if row else None
+           ORDER BY (org_norm = %(n)s) DESC, id""",
+        {"n": n, "d": when, "w": config.DEDUPE_WINDOW_DAYS}).fetchall()
+    fw = first_word(org_name)
+    for r in rows:
+        if r["org_norm"] == n or (fw and first_word(r["org_name"]) == fw):
+            return r["id"]
+    return None
+
+
+CONFIRMING_FEEDS = {"seed", "hibp", "who_lost_my_data"}   # company notices / news / HIBP corroborate a claim
 
 
 def mark_seen_in(conn, breach_id: int, feed: str) -> None:
     conn.execute("""UPDATE breaches SET updated_at = now(),
+                        status = CASE WHEN %s THEN 'confirmed' ELSE status END,
                         also_seen_in = CASE WHEN %s = source_feed OR %s = ANY(also_seen_in) THEN also_seen_in
                                             ELSE array_append(also_seen_in, %s) END
-                    WHERE id = %s""", (feed, feed, feed, breach_id))
+                    WHERE id = %s""", (feed in CONFIRMING_FEEDS, feed, feed, feed, breach_id))
 
 
 def set_feed_status(conn, feed: str, status: str, items: int = 0, error: str | None = None) -> None:
@@ -195,8 +215,9 @@ SELECT b.id, b.slug, b.org_name, b.title, b.summary, b.kind, b.status,
        b.breach_date, b.disclosed_date, b.date_precision, b.affected_count, b.count_unit,
        CASE WHEN b.affected_count IS NULL THEN NULL
             ELSE to_char(b.affected_count, 'FM999,999,999,999') || ' ' ||
-                 replace(COALESCE(b.count_unit, ''), '_', ' ') END AS count_label,
-       b.count_note, b.data_classes, b.filter_groups, b.sector, b.threat_actor, b.hq_city, b.province,
+                 replace(COALESCE(b.count_unit, ''), '_', ' ') ||
+                 CASE WHEN b.count_is_estimate THEN ' (estimate)' ELSE '' END END AS count_label,
+       b.count_is_estimate, b.count_note, b.data_classes, b.filter_groups, b.sector, b.threat_actor, b.hq_city, b.province,
        ST_X(b.location::geometry) AS lon, ST_Y(b.location::geometry) AS lat, b.location_precision,
        b.source_feed, b.also_seen_in, b.review_state, b.created_at, b.updated_at
 FROM breaches b

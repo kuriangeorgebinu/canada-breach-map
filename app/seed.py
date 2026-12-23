@@ -59,7 +59,6 @@ SEED_BREACHES = [
         "data_classes": ["Device information", "Email addresses", "IP addresses", "Names", "Partial credit card data",
                          "Phone numbers", "Physical addresses", "Purchases"],
         "sector": "Retail / apparel",
-        "threat_actor": "ShinyHunters",
         "hq_city": "Toronto", "province": "ON", "lon": -79.3832, "lat": 43.6532,
         "sources": [("hibp", "https://haveibeenpwned.com/Breach/CanadaGoose", "Have I Been Pwned")],
     },
@@ -68,8 +67,8 @@ SEED_BREACHES = [
         "slug": "canada-life-2026",
         "org_name": "Canada Life",
         "title": "Canada Life data breach (ShinyHunters extortion)",
-        "breach_date": "2026-04-17",
-        "disclosed_date": "2026-04-20",
+        "breach_date": "2026-04-20",           # HIBP breach date
+        "disclosed_date": "2026-04-20",        # company disclosure notice (Insurance Business, Apr 20 2026)
         "affected_count": 237810, "count_unit": "email_addresses",
         "count_note": "HIBP: 237,810 email addresses. News reported up to 70,000 people; Canada Life gave no number; "
                       "the threat actor later claimed 5.5 million records. Figures differ by source.",
@@ -91,7 +90,7 @@ SEED_BREACHES = [
         "title": "Government of Alberta cybersecurity breach",
         "breach_date": "2026-12-12",           # province alerted by the Canadian Centre for Cyber Security
         "disclosed_date": "2026-12-16",
-        "affected_count": 350000, "count_unit": "people",
+        "affected_count": 350000, "count_unit": "people", "count_is_estimate": True,
         "count_note": "Province's estimate: about 350,000 people may be affected (under review). The province says "
                       "the leaked data mixes real and fictitious records. Not in HIBP.",
         "data_classes": ["Names", "Dates of birth", "Physical addresses", "Alberta health care numbers",
