@@ -1,4 +1,5 @@
-:root { font-family: system-ui, 'Segoe UI', Roboto, sans-serif; font-synthesis: none; text-rendering: optimizeLegibility; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; color: #111; background: #fff; }
-body { margin: 0; }
-#root { width: 100%; min-height: 100vh; box-sizing: border-box; }
+:root { font-family: 'IBM Plex Sans', sans-serif; color: #172438; background: #F6F8FB; font-synthesis: none; text-rendering: optimizeLegibility; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+* { box-sizing: border-box; }
+html, body, #root { width: 100%; min-width: 320px; min-height: 100%; margin: 0; }
+body { background: #F6F8FB; }
 button, input, select { font: inherit; }
