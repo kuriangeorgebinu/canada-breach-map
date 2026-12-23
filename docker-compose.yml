@@ -1,0 +1,29 @@
+# Local run: docker compose up --build   ->  API on http://localhost:8000/docs
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    environment:
+      POSTGRES_USER: cbm
+      POSTGRES_PASSWORD: cbm
+      POSTGRES_DB: cbm
+    ports: ["5432:5432"]
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cbm"]
+      interval: 5s
+      retries: 10
+  api:
+    build: .
+    depends_on:
+      db: {condition: service_healthy}
+    environment:
+      DATABASE_URL: postgresql://cbm:cbm@db:5432/cbm
+      POLL_HOUR: "6"                   # daily poll, America/Toronto
+      POLL_ON_STARTUP: "true"
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-}    # set to enable POST /admin/poll
+      CBM_CONTACT: ${CBM_CONTACT:-}    # optional contact sent in the User-Agent to feeds
+      RANSOMWARE_LIVE_API_KEY: ${RANSOMWARE_LIVE_API_KEY:-}   # optional free API PRO key
+      CORS_ORIGINS: ${CORS_ORIGINS:-}  # our site only, comma-separated
+    ports: ["8000:8000"]
+volumes:
+  pgdata:
