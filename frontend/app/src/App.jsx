@@ -122,7 +122,7 @@ export default function App() {
   const [selected, setSelected] = useState(null)
   const [detailLoading, setDetailLoading] = useState(false)
   const [typeFilter, setTypeFilter] = useState('all')
-  const [maxDate, setMaxDate] = useState('2026-12')
+  const [maxDate, setMaxDate] = useState('')
   const openDetails = useCallback(async (breach) => {
     setSelected({ ...breach, sources: [] })
     if (sourceMode !== 'live' || !breach.key) return
@@ -230,7 +230,7 @@ export default function App() {
       <section className="filter-toolbar" aria-label="Breach filters">
         <div className="filter-heading">FILTERS</div>
         <div className="filter-controls">
-          <label className="date-filter"><span>Date range</span><input type="month" min="2014-01" max="2026-12" value={maxDate} onChange={(e) => setMaxDate(e.target.value)} aria-label="Show breaches up to month"/></label>
+          <label className="date-filter"><span>Date range</span><div className="date-input-wrap"><span>{maxDate || "All available dates"}</span><input type="month" min="2014-01" max="2026-12" value={maxDate} onChange={(e) => setMaxDate(e.target.value)} aria-label="Show breaches up to month"/></div></label>
           <div className="type-filters"><span className="filter-caption">Data exposed</span><div className="chip-row">
             {FILTERS.map((filter) => <button key={filter.value} type="button" aria-pressed={typeFilter === filter.value} className={`filter-chip ${typeFilter === filter.value ? 'active' : ''}`} onClick={() => setTypeFilter(typeFilter === filter.value ? 'all' : filter.value)}>{filter.label}</button>)}
           </div></div>
