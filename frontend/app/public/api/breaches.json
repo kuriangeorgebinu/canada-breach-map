@@ -1,0 +1,96 @@
+[
+  {
+    "affected_count": 38306562,
+    "city": "Toronto",
+    "company": "Canadian Tire",
+    "data_types": [
+      "email",
+      "date of birth",
+      "address",
+      "partial card"
+    ],
+    "date": "2025-10",
+    "id": "canadian-tire-2025-10",
+    "latitude": 43.6532,
+    "location_confidence": "approximate",
+    "longitude": -79.3832,
+    "province": "ON",
+    "source_name": "haveibeenpwned.com",
+    "source_url": "https://haveibeenpwned.com/"
+  },
+  {
+    "affected_count": 2231256,
+    "city": "Montreal",
+    "company": "Bell",
+    "data_types": [
+      "email",
+      "name",
+      "phone"
+    ],
+    "date": "2017",
+    "id": "bell-2017",
+    "latitude": 45.5017,
+    "location_confidence": "approximate",
+    "longitude": -73.5673,
+    "province": "QC",
+    "source_name": "haveibeenpwned.com",
+    "source_url": "https://haveibeenpwned.com/"
+  },
+  {
+    "affected_count": 581877,
+    "city": "Toronto",
+    "company": "Canada Goose",
+    "data_types": [
+      "email",
+      "name",
+      "address"
+    ],
+    "date": "2025-07",
+    "id": "canada-goose-2025-07",
+    "latitude": 43.6532,
+    "location_confidence": "approximate",
+    "longitude": -79.3832,
+    "province": "ON",
+    "source_name": "haveibeenpwned.com",
+    "source_url": "https://haveibeenpwned.com/"
+  },
+  {
+    "affected_count": 237810,
+    "affected_count_note": "237,810 email addresses per HIBP; news reported up to 70,000 people — figures differ by source.",
+    "city": "Winnipeg",
+    "company": "Canada Life",
+    "data_types": [
+      "email",
+      "name"
+    ],
+    "date": "2026-04",
+    "id": "canada-life-2026-04",
+    "latitude": 49.8951,
+    "location_confidence": "approximate",
+    "longitude": -97.1384,
+    "province": "MB",
+    "source_name": "haveibeenpwned.com",
+    "source_url": "https://haveibeenpwned.com/"
+  },
+  {
+    "affected_count": 350000,
+    "affected_count_note": "About 350,000 people (reported figure).",
+    "city": "Edmonton",
+    "company": "Alberta government",
+    "data_types": [
+      "name",
+      "date of birth",
+      "address",
+      "health care number",
+      "SIN"
+    ],
+    "date": "2026-12",
+    "id": "alberta-government-2026-12",
+    "latitude": 53.5461,
+    "location_confidence": "approximate",
+    "longitude": -113.4938,
+    "province": "AB",
+    "source_name": "Alberta government / news",
+    "source_url": "https://www.alberta.ca/"
+  }
+]
